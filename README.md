@@ -93,7 +93,8 @@ Everything runs in **containers**, packaged software that runs the same way on a
   - **Ingredients:** each ingredient's share of the batch (planned vs actual) and its % error.
   - **Batches:** the total batch weight error.
   - **Nutrients:** how those errors change the ration's **crude protein, NDF and starch** (equations 4.1–4.9).
-- **Deliberately not done:** filling in missing values, removing outliers, feed refusals, alerts.
+  - **Feed refusals (weighbacks):** `intake = actual batch DM − refusals`, per feeding date and recipe. **Off until you set it up** (see [Step 5](#step-5-try-real-data-then-deploy)): the refusals file location and column name are not known yet, so both settings are blank and the `intake` column stays empty.
+- **Deliberately not done:** filling in missing values, removing outliers, alerts.
 
 ---
 
@@ -118,6 +119,16 @@ Everything runs in **containers**, packaged software that runs the same way on a
 | Real paths of the **body-weight**, **TMR Tracker** and **nutrient table** files | only the Afimilk path is known | PASDE team / lab / nutritionist |
 | Storage class names, namespace, web address (ingress) for Grafana | needed to fill in `deploy/` | visible in Rancher, or ask RCAC |
 | ThingsBoard weather dashboard URL | for the weather link | Purdue IT |
+
+### ⚙️ Must be set up by you: feed refusals
+The refusals calculation is in the code, but **both settings are deliberately blank** because nobody knows yet where the refusals data lives:
+
+| Setting | What to put there | Who can answer |
+|---|---|---|
+| `CH4_REFUSALS_PATH` | file or folder with the refusals (weighback) records | PASDE team / farm |
+| `CH4_REFUSALS_COLUMN` | the **exact header** of the refused-weight column (dry matter) | PASDE team / farm |
+
+This does **not** block deployment: with both blank the pipeline runs normally and leaves `refusals` and `intake` empty. It **is** required before any intake numbers exist. How to set it up: [Step 5](#step-5-try-real-data-then-deploy) and [HANDOFF.md, "Adding feed refusals"](HANDOFF.md#adding-feed-refusals).
 
 Full details, with where each answer goes: **[HANDOFF.md](HANDOFF.md)**.
 
@@ -184,6 +195,16 @@ Work through the **Missing** table in section 3. Start early: access requests ta
    - apply `deploy/`
    - run the pipeline once by hand
    - open Grafana
+3. **Set up feed refusals.** This step is required for intake values. Until you do it, the `intake` column is empty.
+   1. Find the refusals export (ask the PASDE team or the farm) and note **where it is** and the **exact header** of the refused-weight column.
+   2. Check that the weight is **dry matter**. The code assumes dry matter; an as-fed weight must be converted first.
+   3. Make sure the file has feeding date, recipe and pen columns, spelled like the TMR Tracker files.
+   4. Set the two values:
+      - **Cluster:** in `deploy/20-pipeline-cronjob.yaml`, uncomment `CH4_REFUSALS_PATH` and `CH4_REFUSALS_COLUMN`, fill them in, then `kubectl apply`.
+      - **Laptop (`compose.yaml`):** mount the file, e.g. `- ./real_data/refusals:/data/refusals:ro,Z`, and add `CH4_REFUSALS_PATH=/data/refusals` and `CH4_REFUSALS_COLUMN=<header>` to `postgres.env`.
+   5. Run the pipeline and read the log: `Refusals column mapping: ...` shows the columns used; `no refusals record` or `match no feed-intake formula` warnings usually mean dates, recipe or pen names don't match between the two files.
+
+   Details: [HANDOFF.md, "Adding feed refusals"](HANDOFF.md#adding-feed-refusals).
 
 ### Step 6: Keep it running
 - **Code change:** push to `main` → GitHub builds a new image tagged `sha-<commit>` → put that tag in `deploy/20-pipeline-cronjob.yaml` → `kubectl apply`.
@@ -216,6 +237,7 @@ deploy/                   Kubernetes files for the cluster (fill in the REPLACE 
 | `/data/allWeights.csv` | PCDart body weights | `CH3_WEIGHTS_CSV` |
 | `/data/feed-intake` | TMR Tracker files (csv, tsv, txt, parquet, xlsx; subfolders included) | `CH4_FEED_INTAKE_DIR` |
 | `/data/nutrient-table.csv` | nutrient table (crude protein, NDF, starch as % of dry matter, with dates; the newest row per ingredient is used) | `CH4_NUTRIENT_TABLE` |
+| *none by default* (suggested: `/data/refusals`) | feed refusals, dry matter, per feeding date, recipe and pen. **Blank until you set it** (Step 5.3) | `CH4_REFUSALS_PATH` + `CH4_REFUSALS_COLUMN` (both required) |
 | `/outputs/chapter3`, `/outputs/chapter4` | CSV copies of every result | `CH3_OUTPUT_DIR`, `CH4_OUTPUT_DIR` |
 
 - **Database settings:** `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_SCHEMA`. Without `POSTGRES_HOST`, only the CSVs are written.
@@ -224,6 +246,8 @@ deploy/                   Kubernetes files for the cluster (fill in the REPLACE 
 ### Database tables (schema `dairy`)
 - **Herd:** `chapter3_yield_and_dim`, `chapter3_dim_weights_merged`, `chapter3_yield_group_day`, `chapter3_animal_month_yield`, `chapter3_yield_group_month`, `chapter3_cow_month_weight`, `chapter3_weight_group`, `chapter3_yield_per_cow`
 - **Feeding:** `chapter4_filtered_feed_intake`, `chapter4_dry_weight_participation`, `chapter4_weight_difference_ing`, `chapter4_error_by_weight`, `chapter4_nutrient_delivery_by_ingredient`, `chapter4_nutrient_error_by_formula`
+
+`chapter4_error_by_weight` also has `refusals` and `intake` columns; they are empty until feed refusals are set up (Step 5.3).
 
 The tables are rebuilt on every run. **The dashboards depend on these names**: if you rename one, update `grafana/build_dashboards.py` too, and let the automatic checks confirm it.
 
